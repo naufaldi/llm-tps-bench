@@ -1,0 +1,31 @@
+node_modules/
+bun.lockb
+dist/
+.env
+.env.local
+.llm-tps-bench/
+
+# History
+*.log
+*.pid
+*.seed
+*.pid.lock
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# OS
+Thumbs.db
+
+# Test
+coverage/
+.nyc_output/
+
+# Legacy python files (kept for reference only)
+venv/
+__pycache__/
+*.pyc
