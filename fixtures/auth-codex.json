@@ -1,0 +1,11 @@
+{
+  "OPENAI_API_KEY": null,
+  "tokens": {
+    "id_token": "REDACTED_ID",
+    "access_token": "REDACTED_ACCESS",
+    "refresh_token": "REDACTED_REFRESH",
+    "account_id": "acc_REDACTED",
+    "expires_at": 9999999999
+  },
+  "last_refresh": "2026-05-30T00:00:00Z"
+}
