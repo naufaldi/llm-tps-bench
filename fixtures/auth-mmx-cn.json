@@ -1,0 +1,9 @@
+{
+  "region": "cn",
+  "auth": {
+    "type": "oauth",
+    "accessToken": "TOK",
+    "refreshToken": "RTOK",
+    "expiresAt": 9999999999999
+  }
+}
