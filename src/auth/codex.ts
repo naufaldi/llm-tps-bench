@@ -40,8 +40,8 @@ export function parseCodexAuth(parsed: CodexAuth): AuthSession {
   const expiresAtMs = parsed.tokens.expires_at ? parsed.tokens.expires_at * 1000 : undefined;
   return {
     accessToken: parsed.tokens.access_token,
-    refreshToken: parsed.tokens.refresh_token,
-    expiresAt: expiresAtMs,
+    ...(parsed.tokens.refresh_token !== undefined ? { refreshToken: parsed.tokens.refresh_token } : {}),
+    ...(expiresAtMs !== undefined ? { expiresAt: expiresAtMs } : {}),
     raw: parsed,
   };
 }

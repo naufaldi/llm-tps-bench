@@ -22,7 +22,7 @@ export function parseMmxAuth(parsed: MmxConfig, raw: string): AuthSession {
     }
     return {
       accessToken: parsed.auth.apiKey,
-      region: parsed.region,
+      ...(parsed.region !== undefined ? { region: parsed.region } : {}),
       raw: JSON.parse(raw),
     };
   }
@@ -31,9 +31,9 @@ export function parseMmxAuth(parsed: MmxConfig, raw: string): AuthSession {
   }
   return {
     accessToken: parsed.auth.accessToken,
-    refreshToken: parsed.auth.refreshToken,
-    expiresAt: parsed.auth.expiresAt,
-    region: parsed.region,
+    ...(parsed.auth.refreshToken !== undefined ? { refreshToken: parsed.auth.refreshToken } : {}),
+    ...(parsed.auth.expiresAt !== undefined ? { expiresAt: parsed.auth.expiresAt } : {}),
+    ...(parsed.region !== undefined ? { region: parsed.region } : {}),
     raw: JSON.parse(raw),
   };
 }
