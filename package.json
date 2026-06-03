@@ -1,0 +1,21 @@
+{
+  "name": "llm-tps",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "llm-tps": "./src/main.ts" },
+  "scripts": {
+    "dev": "bun run src/main.ts",
+    "build": "bun build src/main.ts --target=bun --outfile=dist/llm-tps",
+    "lint": "eslint src test",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:watch": "bun test --watch"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/bun": "latest",
+    "eslint": "^9.0.0",
+    "typescript": "^5.5.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}
