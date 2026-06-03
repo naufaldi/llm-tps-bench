@@ -1,0 +1,9 @@
+{
+  "region": "global",
+  "auth": {
+    "type": "oauth",
+    "accessToken": "REDACTED_ACCESS",
+    "refreshToken": "REDACTED_REFRESH",
+    "expiresAt": 9999999999999
+  }
+}

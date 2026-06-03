@@ -1,0 +1,7 @@
+{
+  "region": "global",
+  "auth": {
+    "type": "apikey",
+    "apiKey": "REDACTED_KEY"
+  }
+}

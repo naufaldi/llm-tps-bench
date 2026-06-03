@@ -1,0 +1,41 @@
+import { readFile } from 'node:fs/promises';
+import { AuthMissingError } from '../errors/auth';
+import type { AuthSession, MmxConfig } from './types';
+import { isAuthExpired } from './refresh';
+
+const LOGIN_HINT = 'Run `mmx auth login` to authenticate.';
+
+export async function loadMmxAuth(path: string): Promise<AuthSession> {
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch {
+    throw new AuthMissingError(path, LOGIN_HINT);
+  }
+  return parseMmxAuth(JSON.parse(raw) as MmxConfig, raw);
+}
+
+export function parseMmxAuth(parsed: MmxConfig, raw: string): AuthSession {
+  if (parsed.auth.type === 'apikey') {
+    if (!parsed.auth.apiKey) {
+      throw new AuthMissingError('mmx auth.apikey', LOGIN_HINT);
+    }
+    return {
+      accessToken: parsed.auth.apiKey,
+      region: parsed.region,
+      raw: JSON.parse(raw),
+    };
+  }
+  if (!parsed.auth.accessToken) {
+    throw new AuthMissingError('mmx auth.accessToken', LOGIN_HINT);
+  }
+  return {
+    accessToken: parsed.auth.accessToken,
+    refreshToken: parsed.auth.refreshToken,
+    expiresAt: parsed.auth.expiresAt,
+    region: parsed.region,
+    raw: JSON.parse(raw),
+  };
+}
+
+export { isAuthExpired };
