@@ -16,7 +16,7 @@ describe('renderCsv', () => {
     expect(lines[1]).toBe('minimax,MiniMax-M3,long,3,100,99,2.1,300,305,1500,15000');
   });
   it('quotes fields with commas/quotes', () => {
-    const out = renderCsv([baseAgg({ model: 'M,M3', provider: 'a"b' })]);
+    const out = renderCsv([baseAgg({ model: 'M,M3', provider: 'a"b' as 'minimax' })]);
     const data = out.split('\n')[1]!;
     expect(data).toContain('"M,M3"');
     expect(data).toContain('"a""b"');
