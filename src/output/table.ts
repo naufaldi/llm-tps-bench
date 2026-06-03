@@ -8,6 +8,10 @@ function pad(s: string, n: number): string {
   return s.length >= n ? s : s + ' '.repeat(n - s.length);
 }
 
+function truncate(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(0, n - 1) + '…';
+}
+
 export function renderTable(aggregates: BenchAggregate[]): string {
   const sorted = [...aggregates].sort((a, b) => {
     const pa = PROVIDER_ORDER.indexOf(a.provider);
@@ -28,9 +32,9 @@ export function renderTable(aggregates: BenchAggregate[]): string {
   for (const a of sorted) {
     const status = a.error ? 'ERR' : 'OK';
     const cells = [
-      pad(a.provider, widths[0]!),
-      pad(a.model, widths[1]!),
-      pad(a.workload, widths[2]!),
+      pad(truncate(a.provider, widths[0]!), widths[0]!),
+      pad(truncate(a.model, widths[1]!), widths[1]!),
+      pad(truncate(a.workload, widths[2]!), widths[2]!),
       pad(a.error ? '-' : a.medianTps.toFixed(1), widths[3]!),
       pad(a.error ? '-' : `${a.meanTps.toFixed(1)} (${a.stdevTps.toFixed(1)})`, widths[4]!),
       pad(a.error ? '-' : a.medianTtftMs.toFixed(0), widths[5]!),

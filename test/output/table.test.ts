@@ -32,4 +32,20 @@ describe('renderTable', () => {
     expect(out).toContain('ERR');
     expect(out).toContain('auth failed');
   });
+
+  it('truncates long model names so all rows align', () => {
+    const out = renderTable([
+      baseAgg({ model: 'claude-3-opus-20240229-very-long-model-name' }),
+      baseAgg({ model: 'gpt-5-codex' }),
+    ]);
+    const dataLines = out.split('\n').filter((l) => l.startsWith('|'));
+    const sepLines = out.split('\n').filter((l) => l.startsWith('+'));
+    for (const sep of sepLines) {
+      expect(sep.length).toBe(sepLines[0]!.length);
+    }
+    for (const line of dataLines) {
+      expect(line.length).toBe(sepLines[0]!.length);
+    }
+    expect(out).toContain('claude-3-opus…');
+  });
 });
