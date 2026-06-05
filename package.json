@@ -33,7 +33,7 @@
   ],
   "scripts": {
     "dev": "bun run src/main.ts",
-    "build": "bun build src/main.ts --target=bun --outfile=dist/llm-tps --external @cursor/sdk",
+    "build": "bun build src/main.ts --target=bun --outfile=dist/llm-tps --external @cursor/sdk --external @agentclientprotocol/sdk",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
@@ -41,6 +41,7 @@
     "prepublishOnly": "bun run typecheck && bun run lint && bun test && bun run build"
   },
   "optionalDependencies": {
+    "@agentclientprotocol/sdk": "^0.24.0",
     "@cursor/sdk": "^1.0.17"
   },
   "devDependencies": {
@@ -49,5 +50,8 @@
     "eslint": "^9.0.0",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.0.0"
+  },
+  "dependencies": {
+    "yaml": "^2.9.0"
   }
 }

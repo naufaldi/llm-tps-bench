@@ -9,6 +9,12 @@ import { ProviderHttpError, RateLimitError, NetworkError } from './errors';
 import type { Provider, ProviderRequest, SseEvent, AuthContext } from './types';
 import type { AuthSession } from '../auth/types';
 import { requireSubscriptionSession } from './subscription-auth';
+import {
+  readCodexConfigInstructions,
+  readCodexConfigModel,
+  readCodexConfigReasoningEffort,
+} from '../config/codex-config';
+import { CODEX_CHATGPT_MODELS } from '../config/codex-models';
 
 const ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses';
 const DEFAULT_AUTH_PATH = join(homedir(), '.codex', 'auth.json');
@@ -74,10 +80,17 @@ async function* send(
   const tokens = (session.raw as { tokens?: CodexTokenPayload }).tokens;
   const accountId = tokens?.account_id ?? '';
 
-  const inputParts: string[] = [];
-  if (request.system) inputParts.push(request.system);
-  inputParts.push(request.user);
-  const input = inputParts.join('\n\n');
+  const instructions = request.system ?? readCodexConfigInstructions();
+  const input = [{ role: 'user', content: request.user }];
+  const body: Record<string, unknown> = {
+    model: request.model,
+    instructions,
+    input,
+    stream: true,
+    store: false,
+  };
+  const reasoningEffort = readCodexConfigReasoningEffort();
+  if (reasoningEffort) body.reasoning = { effort: reasoningEffort };
 
   const headers: Record<string, string> = {
     authorization: `Bearer ${session.accessToken}`,
@@ -92,7 +105,7 @@ async function* send(
       method: 'POST',
       ...(signal ? { signal } : {}),
       headers,
-      body: JSON.stringify({ model: request.model, input, stream: true }),
+      body: JSON.stringify(body),
     });
   } catch (e) {
     throw new NetworkError('codex-pro', e instanceof Error ? e.message : String(e));
@@ -110,8 +123,8 @@ export const codexProvider: Provider = {
   id: 'codex-pro',
   adapter: 'subscription-oauth',
   displayName: 'ChatGPT Codex Pro',
-  defaultModel: 'gpt-5-codex',
-  availableModels: ['gpt-5-codex', 'gpt-5'],
+  defaultModel: readCodexConfigModel(),
+  availableModels: CODEX_CHATGPT_MODELS,
   available: authFileExists,
   loadAuth: loadAuthAndMaybeRefresh,
   refreshAuth,

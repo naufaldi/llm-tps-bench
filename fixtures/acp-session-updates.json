@@ -1,0 +1,23 @@
+[
+  {
+    "sessionId": "sess_test",
+    "update": {
+      "sessionUpdate": "agent_thought_chunk",
+      "content": { "type": "text", "text": "think " }
+    }
+  },
+  {
+    "sessionId": "sess_test",
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": { "type": "text", "text": "Hello " }
+    }
+  },
+  {
+    "sessionId": "sess_test",
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": { "type": "text", "text": "world" }
+    }
+  }
+]

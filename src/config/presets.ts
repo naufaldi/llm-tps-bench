@@ -1,4 +1,10 @@
 import type { ProviderPreset } from './types';
+import { readCodexConfigModel } from './codex-config';
+import {
+  CODEX_CHATGPT_MODELS,
+  OPENCODE_DEFAULT_MODEL,
+  OPENCODE_FREE_MODELS,
+} from './codex-models';
 
 export const BUILTIN_PRESETS: readonly ProviderPreset[] = [
   {
@@ -13,8 +19,8 @@ export const BUILTIN_PRESETS: readonly ProviderPreset[] = [
     id: 'codex-pro',
     adapter: 'subscription-oauth',
     displayName: 'ChatGPT Codex Pro',
-    defaultModel: 'gpt-5-codex',
-    availableModels: ['gpt-5-codex', 'gpt-5'],
+    defaultModel: readCodexConfigModel(),
+    availableModels: [...CODEX_CHATGPT_MODELS],
     aliases: ['codex'],
   },
   {
@@ -50,6 +56,25 @@ export const BUILTIN_PRESETS: readonly ProviderPreset[] = [
     defaultModel: 'composer-2.5',
     availableModels: ['composer-2.5', 'composer-2', 'auto'],
     apiKeyEnv: 'CURSOR_API_KEY',
+  },
+  {
+    id: 'codex-acp',
+    adapter: 'acp',
+    displayName: 'Codex (ACP)',
+    defaultModel: readCodexConfigModel(),
+    availableModels: [...CODEX_CHATGPT_MODELS],
+    command: ['bunx', '--yes', '@zed-industries/codex-acp'],
+    requiresCodexAuth: true,
+    aliases: ['codex-acp'],
+  },
+  {
+    id: 'opencode',
+    adapter: 'acp',
+    displayName: 'OpenCode',
+    defaultModel: OPENCODE_DEFAULT_MODEL,
+    availableModels: [...OPENCODE_FREE_MODELS],
+    command: ['opencode', 'acp'],
+    modelEnvVar: 'OPENCODE_MODEL',
   },
 ] as const;
 

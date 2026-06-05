@@ -29,11 +29,13 @@ llm-tps --version
 | Provider | Preset ID | Auth |
 |----------|-----------|------|
 | MiniMax Token Plan | `minimax-plan` | `mmx auth login` → `~/.mmx/config.json` |
-| ChatGPT Codex Pro | `codex-pro` | `codex login` → `~/.codex/auth.json` |
+| ChatGPT Codex Pro | `codex-pro` | `codex login` → `~/.codex/auth.json` (default model `gpt-5.5`) |
+| Codex (ACP) | `codex-acp` | Same auth + `bunx` → `@zed-industries/codex-acp` |
 | OpenAI API | `openai` | `OPENAI_API_KEY` env var |
 | Anthropic API | `anthropic` | `ANTHROPIC_API_KEY` env var |
 | MiniMax API | `minimax-api` | `MINIMAX_API_KEY` env var |
 | Cursor SDK | `cursor` | `CURSOR_API_KEY` env var + optional `@cursor/sdk` |
+| OpenCode | `opencode` | `opencode` on PATH; free models (`opencode/deepseek-v4-flash-free` default) |
 
 Copy `.env.example` to `.env` for API keys. Subscription providers reuse upstream CLI OAuth tokens.
 

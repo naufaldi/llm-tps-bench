@@ -33,6 +33,9 @@ export interface ProviderPreset {
   displayName: string;
   defaultModel: string;
   availableModels: readonly string[];
+  command?: readonly string[];
+  modelEnvVar?: string;
+  requiresCodexAuth?: boolean;
   apiKeyEnv?: string;
   baseUrl?: string;
   aliases?: readonly string[];

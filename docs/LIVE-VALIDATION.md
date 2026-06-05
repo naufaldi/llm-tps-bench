@@ -7,7 +7,10 @@ Run these commands after setting credentials. Automated CI does not require live
 | Provider | Preset ID | What you provide |
 |----------|-----------|------------------|
 | MiniMax | `minimax-plan` and/or `minimax-api` | `~/.mmx/config.json` via `mmx auth login` **or** `MINIMAX_API_KEY` in `.env` |
+| Codex | `codex-pro` (alias `codex`) | `~/.codex/auth.json` via `codex login`; default model from `~/.codex/config.toml` (e.g. `gpt-5.5`) |
+| Codex ACP | `codex-acp` | Same auth + `bunx`/`codex-acp` on PATH; spawns `@zed-industries/codex-acp` |
 | Cursor | `cursor` | `CURSOR_API_KEY` in `.env`; optional dep `@cursor/sdk` installed (`bun install`) |
+| OpenCode | `opencode` | `opencode` on PATH; free models only (default `opencode/deepseek-v4-flash-free`) |
 
 Copy `.env.example` to `.env` and fill in keys as needed.
 
@@ -35,19 +38,22 @@ Default `bun run dev -- bench` runs all available providers with sweep `200,500,
 bun run dev -- providers doctor
 ```
 
-Expect `minimax-plan` (or `minimax-api`) and `cursor` to show **yes** when auth is configured. Doctor also reports `cursor-sdk: @cursor/sdk loaded` when the optional dependency is installed.
+Expect configured providers to show **yes**. Doctor reports `cursor-sdk: @cursor/sdk loaded` and `acp: @agentclientprotocol/sdk loaded` when optional deps are installed.
 
 ### 2. Quick bench (1 run, max=200)
 
 ```bash
 bun run dev -- bench --provider minimax-plan --max-tokens 200 --runs 1 --workload long
+bun run dev -- bench --provider codex --max-tokens 200 --runs 1 --no-warmup --workload short
+bun run dev -- bench --provider codex-acp --max-tokens 200 --runs 1 --no-warmup --workload short
 bun run dev -- bench --provider cursor --max-tokens 200 --runs 1 --workload long
+bun run dev -- bench --provider opencode --max-tokens 200 --runs 1 --no-warmup --workload short
 ```
 
 ### 3. Full default sweep (slow)
 
 ```bash
-bun run dev -- bench --provider minimax-plan,cursor
+bun run dev -- bench --provider minimax-plan,codex,cursor,opencode
 ```
 
 Uses default `max_tokens` sweep `200,500,1000` (9 rows if both providers are available).
@@ -86,6 +92,28 @@ bun run dev -- history --trend
 - `ThinkTok` may be 0 if SDK emits no thinking blocks
 - `tokenSource` likely `channel` or `provider` per SDK usage fields
 
+### Codex (`codex-pro`)
+
+- Requires `~/.codex/auth.json` (exit code 3 if missing)
+- Default model: `gpt-5.5` (from `~/.codex/config.toml` when present)
+- Hits ChatGPT Codex subscription API directly (not the `codex` CLI subprocess)
+- Do **not** use `gpt-5-codex` with ChatGPT OAuth — that slug is API-only
+- `ThinkTok` usually 0; `tokenSource` is `single`
+
+### Codex ACP (`codex-acp`)
+
+- Wraps [zed-industries/codex-acp](https://github.com/zed-industries/codex-acp) via ACP
+- First run downloads the adapter via `npx` (slower TTFT)
+- Measures full agent path (tools/permissions), not raw API streaming
+
+### OpenCode
+
+- Requires `opencode` on PATH
+- Default model: `opencode/deepseek-v4-flash-free` (other free: `minimax-m3-free`, `mimo-v2.5-free`, `nemotron-3-ultra-free`)
+- Spawns `opencode acp`; sets model via ACP config + `OPENCODE_MODEL` env
+- Prefer `--workload short` for smoke tests
+- `tokenSource` is `channel` (estimated from streamed text)
+
 ## Debug logging
 
 Set `LLM_TPS_DEBUG=1` for verbose JSON logs under `.llm-tps-bench-debug/run.log`.
@@ -104,4 +132,8 @@ If MiniMax shows `ThinkTok = 0` on `long` workload, capture one SSE response and
 bun run dev -- bench --provider minimax-plan --runs 1 --max-tokens 200 --output json --out /tmp/minimax-smoke.json
 ```
 
-`bun run dev -- bench --provider codex --runs 1 --max-tokens 200 --no-warmup` requires `~/.codex/auth.json`; otherwise expect exit code 3.
+`bun run dev -- bench --provider codex --runs 1 --max-tokens 200 --no-warmup --workload short` requires `~/.codex/auth.json`; default model `gpt-5.5`.
+
+`bun run dev -- bench --provider codex-acp --runs 1 --max-tokens 200 --no-warmup --workload short` requires auth + `bunx` (or `codex-acp` binary).
+
+`bun run dev -- bench --provider opencode --runs 1 --max-tokens 200 --no-warmup --workload short` uses free model `opencode/deepseek-v4-flash-free` by default.

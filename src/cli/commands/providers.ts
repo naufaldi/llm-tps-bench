@@ -1,5 +1,6 @@
 import { listAllProviderDefinitions } from '../../providers/registry';
 import { isCursorSdkLoaded } from '../../providers/cursor-sdk';
+import { isAcpSdkLoaded } from '../../providers/acp';
 
 export async function runProviders(doctor: boolean): Promise<void> {
   const defs = await listAllProviderDefinitions();
@@ -17,9 +18,11 @@ export async function runProviders(doctor: boolean): Promise<void> {
     );
   }
   if (doctor) {
-    console.log('\nDoctor: built-in presets loaded. Custom config.yaml parsing not yet implemented.');
-    const sdkLoaded = await isCursorSdkLoaded();
-    console.log(`  cursor-sdk: ${sdkLoaded ? '@cursor/sdk loaded' : '@cursor/sdk missing (install to enable)'}`);
+    console.log('\nDoctor: built-in presets + ~/.llm-tps-bench/config.yaml merged.');
+    const cursorLoaded = await isCursorSdkLoaded();
+    console.log(`  cursor-sdk: ${cursorLoaded ? '@cursor/sdk loaded' : '@cursor/sdk missing (install to enable)'}`);
+    const acpLoaded = await isAcpSdkLoaded();
+    console.log(`  acp: ${acpLoaded ? '@agentclientprotocol/sdk loaded' : '@agentclientprotocol/sdk missing'}`);
     const missing = defs.filter((d) => !d.available);
     if (missing.length > 0) {
       console.log('\nUnavailable (set env key or auth file):');

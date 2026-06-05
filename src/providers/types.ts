@@ -24,7 +24,7 @@ export interface ProviderRequest {
 export type AuthContext =
   | { kind: 'api'; apiKey: string; baseUrl?: string }
   | { kind: 'subscription'; session: AuthSession }
-  | { kind: 'acp'; command: string[]; env?: Record<string, string> }
+  | { kind: 'acp'; command: string[]; env?: Record<string, string>; modelEnvVar?: string }
   | { kind: 'cursor-sdk'; apiKey: string; model: string; runtime: 'local' }
   | { kind: 'generic'; config: GenericAdapterConfig }
   | { kind: 'wrapper'; command: string[] }
