@@ -15,7 +15,19 @@ export async function loadMmxAuth(path: string): Promise<AuthSession> {
   return parseMmxAuth(JSON.parse(raw) as MmxConfig, raw);
 }
 
-export function parseMmxAuth(parsed: MmxConfig, raw: string): AuthSession {
+type MmxConfigRaw = MmxConfig & { api_key?: string };
+
+export function parseMmxAuth(parsed: MmxConfigRaw, raw: string): AuthSession {
+  if (!parsed.auth && typeof parsed.api_key === 'string' && parsed.api_key.length > 0) {
+    return {
+      accessToken: parsed.api_key,
+      ...(parsed.region !== undefined ? { region: parsed.region } : {}),
+      raw: JSON.parse(raw),
+    };
+  }
+  if (!parsed.auth) {
+    throw new AuthMissingError('mmx auth', LOGIN_HINT);
+  }
   if (parsed.auth.type === 'apikey') {
     if (!parsed.auth.apiKey) {
       throw new AuthMissingError('mmx auth.apikey', LOGIN_HINT);

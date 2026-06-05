@@ -1,0 +1,10 @@
+data: {"choices":[{"delta":{"content":"Answer: <think>"}}]}
+
+data: {"choices":[{"delta":{"content":"internal reasoning"}}]}
+
+data: {"choices":[{"delta":{"content":" here</think> done"}}]}
+
+data: {"choices":[{"delta":{}}],"usage":{"completion_tokens":20,"prompt_tokens":10,"total_tokens":30}}
+
+data: [DONE]
+

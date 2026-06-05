@@ -1,407 +1,293 @@
 # llm-tps — Design
 
-> Companion to `plan.md`. This document specifies the interfaces, data structures, mechanics, error handling, and testing approach. The implementation plan (step-by-step) is created by the `writing-plans` skill after this design is approved.
+> Companion to `plan.md`. Interfaces, data structures, mechanics, error handling, and testing.
 
 ## 1. CLI surface
 
-Binary: `llm-tps` (Bun, ESM, TypeScript strict). Subcommands: `bench`, `history`.
+Binary: `llm-tps` (Bun, ESM, TypeScript strict). Subcommands: `bench`, `history`, `providers`.
 
 ### `llm-tps bench`
 
-Runs the benchmark suite.
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--provider <ids>` | all available | Comma-separated preset IDs or `all` |
+| `--model <name>` | provider default | Override model |
+| `--max-tokens <list>` | `200,500,1000` | Token limit sweep — one table row per value |
+| `--workload <id>` | `long` | `short`, `long`, or `code` (prompt only) |
+| `--runs <N>` | `3` | Measured runs; plus 1 warmup unless `--no-warmup` |
+| `--adapter <kind>` | all | Filter providers by adapter kind |
+| `--output <fmt>` | `table` | `table`, `json`, `csv`, `markdown` |
+| `--out <file>` | stdout | Output file for non-table formats |
+| `--no-warmup` | warmup on | Skip warmup |
+| `--verbose` | off | Per-run detail |
 
-| Flag               | Default        | Description                                                |
-|--------------------|----------------|------------------------------------------------------------|
-| `--provider <id>`  | all configured | One of `minimax`, `codex`, or `all`                        |
-| `--workload <ids>` | all            | Comma-separated. One of `short`, `long`, `code`            |
-| `--runs <N>`       | 3              | Number of *measured* runs. Plus 1 warmup is added.         |
-| `--model <name>`   | provider default | Override default model per provider                      |
-| `--output <fmt>`   | `table`        | One of `table`, `json`, `csv`, `markdown`                  |
-| `--out <file>`     | stdout         | File path for json/csv/markdown (ignored for `table`)      |
-| `--no-warmup`      | warmup on      | Skip the warmup call                                       |
-| `--verbose`        | off            | Print per-run details, not just the aggregate              |
+**Exit codes:** `0` success · `2` partial failure · `3` auth missing/expired · `4` network/unknown
 
-**Exit codes**:
-- `0` — all measured runs succeeded
-- `2` — partial failure (some runs failed, some succeeded)
-- `3` — auth missing or expired (per provider; combined with `2` if some providers are fine)
-- `4` — network/unknown error
+### `llm-tps providers`
+
+Lists configured providers with adapter kind, model default, and availability (key/binary/auth present).
+
+`llm-tps providers doctor` — validates config mappings and spawn commands without running a full bench.
 
 ### `llm-tps history`
 
-Reads `~/.llm-tps-bench/history.jsonl`.
-
-| Flag                 | Default | Description                                  |
-|----------------------|---------|----------------------------------------------|
-| `--last <N>`         | 20      | Show last N runs                             |
-| `--provider <id>`    | all     | Filter by provider                           |
-| `--since <duration>` | none    | e.g. `7d`, `24h`, `30m` (Go-style duration)  |
-| `--trend`            | off     | Group by (provider, workload) per day, median |
-| `--output <fmt>`     | `table` | Same as `bench`                              |
+Reads `~/.llm-tps-bench/history.jsonl`. Filters: `--last`, `--provider`, `--since`, `--trend`.
 
 ## 2. Data structures
 
 ```typescript
+// src/config/types.ts
+
+export type AdapterKind =
+  | 'api-openai-compat' | 'api-anthropic'
+  | 'subscription-oauth' | 'acp' | 'cursor-sdk'
+  | 'stdio-ndjson' | 'json-rpc-stdio' | 'http-sse'
+  | 'wrapper-script' | 'plugin';
+
+export type ProviderId = string;
+
+export type TokenSource = 'provider' | 'channel' | 'think-tags' | 'estimated' | 'single';
+
 // src/providers/types.ts
 
-export type ProviderId = 'minimax' | 'codex';
+export type StreamChannel = 'think' | 'final';
 
 export type SseEvent =
-  | { type: 'delta'; text: string }
-  | { type: 'done'; usage: { outputTokens: number; inputTokens?: number } }
+  | { type: 'delta'; text: string; channel?: StreamChannel }
+  | { type: 'done'; usage: {
+      outputTokens: number;
+      inputTokens?: number;
+      finalTokens?: number;
+      thinkTokens?: number;
+    }}
   | { type: 'error'; message: string; code?: string };
-
-export interface ProviderRequest {
-  model: string;
-  system?: string;
-  user: string;
-  maxOutputTokens: number;
-}
-
-export interface AuthSession {
-  accessToken: string;
-  expiresAt?: number;          // epoch ms; undefined = no expiry known
-  refreshToken?: string;
-  region?: string;             // 'global' | 'cn' for minimax, undefined for codex
-  raw: unknown;                // original payload, used for atomic write-back
-}
 
 export interface Provider {
   readonly id: ProviderId;
+  readonly adapter: AdapterKind;
   readonly displayName: string;
   readonly defaultModel: string;
   readonly availableModels: readonly string[];
-  loadAuth(): Promise<AuthSession>;
-  refreshAuth(session: AuthSession): Promise<AuthSession>;
-  send(
-    request: ProviderRequest,
-    auth: AuthSession,
-    signal?: AbortSignal,
-  ): AsyncIterable<SseEvent>;
+  available(): Promise<boolean>;
+  loadAuth(): Promise<AuthContext>;
+  refreshAuth?(session: AuthSession): Promise<AuthSession>;
+  send(request: ProviderRequest, auth: AuthContext, signal?: AbortSignal): AsyncIterable<SseEvent>;
 }
+
+export type AuthContext =
+  | { kind: 'api'; apiKey: string; baseUrl?: string }
+  | { kind: 'subscription'; session: AuthSession }
+  | { kind: 'acp'; command: string[]; env?: Record<string, string> }
+  | { kind: 'cursor-sdk'; apiKey: string; model: string; runtime: 'local' }
+  | { kind: 'generic'; config: GenericAdapterConfig }
+  | { kind: 'wrapper'; command: string[] }
+  | { kind: 'plugin'; modulePath: string };
 
 // src/runner/types.ts
 
 export interface BenchResult {
   provider: ProviderId;
   model: string;
-  workload: 'short' | 'long' | 'code';
-  run: number;            // 1-based; warmup is run=0
+  workload: WorkloadId;
+  maxTokens: number;
+  run: number;
   warmup: boolean;
   ttftMs: number;
-  tps: number;            // 0 if error
-  totalTokens: number;    // from usage.output_tokens
+  tpsFinal: number;
+  tpsTotal: number;
+  finalTokens: number;
+  thinkTokens: number;
   totalTimeMs: number;
+  tokenSource: TokenSource;
   error?: string;
 }
 
 export interface BenchAggregate {
   provider: ProviderId;
   model: string;
-  workload: 'short' | 'long' | 'code';
-  runs: number;           // count of measured (non-warmup) runs
-  medianTps: number;
-  meanTps: number;
-  stdevTps: number;
+  workload: WorkloadId;
+  maxTokens: number;
+  runs: number;
+  medianTpsFinal: number;
+  medianTpsTotal: number;
   medianTtftMs: number;
-  meanTtftMs: number;
-  totalTokens: number;
-  totalTimeMs: number;
+  medianFinalTokens: number;
+  medianThinkTokens: number;
+  medianTotalTimeMs: number;
+  tokenSource: TokenSource;
   error?: string;
-}
-
-// src/workloads/types.ts
-
-export interface Workload {
-  readonly id: 'short' | 'long' | 'code';
-  readonly description: string;
-  readonly maxOutputTokens: number;
-  buildMessages(): { system?: string; user: string };
 }
 
 // src/history/types.ts
 
 export interface HistoryEntry {
-  ts: string;             // ISO 8601 UTC
+  ts: string;
   provider: ProviderId;
+  adapter: AdapterKind;
   model: string;
-  workload: 'short' | 'long' | 'code';
+  workload: WorkloadId;
+  maxTokens: number;
   run: number;
   warmup: boolean;
   ttftMs: number;
-  tps: number;
-  totalTokens: number;
+  tpsFinal: number;
+  tpsTotal: number;
+  finalTokens: number;
+  thinkTokens: number;
   totalTimeMs: number;
+  tokenSource: TokenSource;
   region?: string;
 }
 ```
 
-## 3. Provider adapters
+## 3. Metrics computation
 
-### minimax (`src/providers/minimax.ts`)
+`src/metrics/compute.ts` — called at end of each `runSingle`:
 
-**Auth source**: `~/.mmx/config.json`. Two auth shapes supported:
-
-OAuth (preferred for Token Plan):
-```json
-{
-  "region": "global",
-  "auth": {
-    "type": "oauth",
-    "accessToken": "eyJ...",
-    "refreshToken": "rt_...",
-    "expiresAt": 1717400000000
-  }
-}
+```typescript
+function computeMetrics(input: {
+  ttftMs: number;
+  totalTimeMs: number;
+  doneUsage?: SseEvent & { type: 'done' };
+  thinkText: string;
+  finalText: string;
+  channelThinkChars: number;
+  channelFinalChars: number;
+}): { tpsFinal, tpsTotal, finalTokens, thinkTokens, tokenSource }
 ```
 
-API key (fallback — for users with a MiniMax Token Plan key):
-```json
-{ "region": "global", "auth": { "type": "apikey", "apiKey": "eyJ..." } }
-```
+Priority:
+1. `done.usage.finalTokens` + `done.usage.thinkTokens` → `tokenSource: 'provider'`
+2. Channel-tagged deltas summed by chars/4 → `tokenSource: 'channel'`
+3. `think-parser.ts` splits accumulated text on `` / `` → `tokenSource: 'think-tags'`
+4. `outputTokens` only, no think detected → `tokenSource: 'single'`, `thinkTokens = 0`
 
-If `type === "oauth"` and `expiresAt - 60_000 < Date.now()`, call the mmx OAuth refresh endpoint (port the logic from `mmx-cli/src/auth/oauth.ts`), then write back the file atomically (tmp + rename, mode `0o600`).
+`TPS_final = finalTokens / ((totalTimeMs - ttftMs) / 1000)`
 
-**Endpoint**:
-```
-POST {regionBase}/v1/text/chatcompletion_v2
-```
+`TPS_total = (finalTokens + thinkTokens) / ((totalTimeMs - ttftMs) / 1000)`
 
-`regionBase` is `api.minimax.io` (global) or `api.minimaxi.com` (cn).
+### Think tag parser (`src/metrics/think-parser.ts`)
 
-**Request body**:
-```json
-{
-  "model": "MiniMax-M3",
-  "messages": [
-    { "role": "system", "content": "..." },
-    { "role": "user",   "content": "..." }
-  ],
-  "max_tokens": 1500,
-  "stream": true
-}
-```
-
-**Headers**: `Authorization: Bearer <token>`, `Content-Type: application/json`.
-
-**SSE format**: `data: {...JSON...}` lines, ending in `data: [DONE]`. Capture `usage.output_tokens` from the last non-`[DONE]` event. If `output_tokens` is missing on a chunk but `total_tokens` and `prompt_tokens` are present, fall back to `total_tokens - prompt_tokens`.
-
-### Codex (`src/providers/codex.ts`)
-
-**Auth source**: `~/.codex/auth.json`. Schema (Codex CLI):
-
-```json
-{
-  "OPENAI_API_KEY": null,
-  "tokens": {
-    "id_token": "eyJ...",
-    "access_token": "eyJ...",
-    "refresh_token": "rt_...",
-    "account_id": "acc_...",
-    "expires_at": 1717400000
-  },
-  "last_refresh": "2026-05-30T..."
-}
-```
-
-If `tokens.access_token` is present, use it. If `expires_at` (epoch **seconds**) is past 60s grace, refresh via `https://auth.openai.com/oauth/token` (port logic from Codex CLI — Rust source, but the OAuth flow is well-known and documented).
-
-If `OPENAI_API_KEY` is set and `tokens` is null, this is a raw-API-key install — **out of scope for v1**; print a friendly error pointing the user at the subscription auth flow.
-
-**Endpoint**:
-```
-POST https://chatgpt.com/backend-api/codex/responses
-```
-
-**Request body** (Responses API shape — exact field naming to be confirmed during Phase 3 by reading Codex CLI source):
-```json
-{
-  "model": "gpt-5-codex",
-  "input": "...",
-  "stream": true
-}
-```
-
-When the workload has a system message, prepend it to `input` (e.g., `instructions` field if supported, else inline `<system>\n...\n\n` prefix). Field to be pinned during Phase 3.
-
-**Headers**:
-```
-Authorization: Bearer <access_token>
-ChatGPT-Account-Id: <account_id>
-OpenAI-Organization: <org from token JWT or omit>
-OpenAI-Project: <project from token JWT or omit>
-User-Agent: codex_cli_rs/<version>
-Content-Type: application/json
-```
-
-**SSE format**: Responses API SSE — `event: response.created`, `event: response.output_text.delta`, `event: response.completed` (the last one carries `response.usage.output_tokens`). Parse `event:` lines to recognize deltas and the final event.
+Streaming-safe state machine:
+- Tracks `inThink` boolean across delta chunks
+- Splits text on `` (case-insensitive, MiniMax M3 style)
+- Returns `{ thinkText, finalText }` accumulated strings
+- Token estimate: `Math.max(1, Math.round(text.length / 4))` per segment when provider usage unavailable
 
 ## 4. Runner mechanics
 
-`runner/run.ts` — `runOne(provider, workload, model, runs, { warmup })`:
+### Suite loop (`src/runner/suite.ts`)
 
-1. `auth = await provider.loadAuth()` (refresh internally if expired)
-2. If `warmup` is true, do 1 warmup call (run=0, `warmup: true`); discard result unless it errors (then abort with that error)
-3. For `i = 1..runs`:
-   - `t0 = perf_counter()`
-   - For each `SseEvent` from `provider.send(...)`:
-     - On first `delta`: `ttft = (perf_counter() - t0) * 1000`
-     - On `done`: capture `usage.outputTokens`
-   - `totalTime = (perf_counter() - t0) * 1000`
-   - `tps = outputTokens / ((totalTime - ttft) / 1000)` (0 if ttft >= totalTime)
-   - Append `BenchResult { run: i, warmup: false, ... }`
-4. If any run errors, capture error in the result and continue (next runs may succeed)
-5. Return `BenchResult[]`
+For each provider × maxToken in sweep:
+1. `runOne(provider, workload, model, { runs, warmup, maxTokens })`
+2. `aggregate(results)` → one `BenchAggregate` per row
 
-`runner/aggregate.ts` — `aggregate(results)`:
+Default sweep: `[200, 500, 1000]`. Single workload default: `long`.
 
-- Filter out `warmup: true` and rows with `error`
-- Sort by `tps`, take middle value → `medianTps`
-- `meanTps = sum / n`, `stdevTps = sqrt(variance)`
-- Same for `ttftMs`
-- Return `BenchAggregate`
+### `runSingle`
 
-`runner/index.ts` — `runSuite(providers, workloads, options)`:
+1. Build `ProviderRequest` with `maxOutputTokens: maxTokens` (from sweep, not workload default)
+2. Stream events; TTFT on first `delta`
+3. Accumulate channel-tagged text + feed think-parser
+4. On `done`, call `computeMetrics`
+5. Append `HistoryEntry` (non-warmup, no error)
 
-- For each provider × workload, call `runOne`
-- Append successful measured runs to history
-- Print per-(provider, workload) `BenchAggregate` to the chosen output format
-- Aggregate-level errors are surfaced but don't block other (provider, workload) cells
+## 5. Default table formatter (`src/output/table.ts`)
 
-## 5. Output formatters
-
-All formatters consume `BenchAggregate[]` (and `BenchResult[]` when `--verbose`).
-
-### `output/table.ts`
-
-Native console + ANSI escapes for highlighting the highest median TPS per workload. Layout:
+North-star layout:
 
 ```
-LLM TPS Benchmark
-Runs: 3 measured (1 warmup) per workload
-
-┌───────────┬──────────────┬──────────┬────────────┬───────────────┬───────────┬─────────────┐
-│ Provider  │ Model        │ Workload │ Median TPS │ Mean (σ)      │ TTFT (ms) │ Total t (s) │
-├───────────┼──────────────┼──────────┼────────────┼───────────────┼───────────┼─────────────┤
-│ minimax   │ MiniMax-M3   │ short    │ 142.3      │ 138.1 (4.2)   │ 310       │ 1.6         │
-│ minimax   │ MiniMax-M3   │ long     │ 138.7      │ 135.4 (3.1)   │ 340       │ 11.2        │
-│ codex     │ gpt-5-codex  │ long     │  98.1      │  96.0 (2.7)   │ 520       │ 15.8        │
-└───────────┴──────────────┴──────────┴────────────┴───────────────┴───────────┴─────────────┘
+Model        max   TPS_final  TPS_total  TTFT    FinalTok  ThinkTok  Total
 ```
 
-### `output/json.ts`
+- Omit `Provider` column when `aggregates` share one `provider`
+- Include `Provider` when multiple providers present
+- TTFT and Total formatted as seconds with 2 decimal places
+- Footer legend always appended
 
-```json
-[
-  {
-    "provider": "minimax",
-    "model": "MiniMax-M3",
-    "workload": "short",
-    "runs": 3,
-    "medianTps": 142.3,
-    "meanTps": 138.1,
-    "stdevTps": 4.2,
-    "medianTtftMs": 310,
-    "meanTtftMs": 305,
-    "totalTokens": 1200,
-    "totalTimeMs": 1600
-  }
-]
-```
+## 6. Provider adapters
 
-### `output/csv.ts`
+### Built-in presets (`src/config/presets.ts`)
 
-```csv
-provider,model,workload,runs,medianTps,meanTps,stdevTps,medianTtftMs,meanTtftMs,totalTokens,totalTimeMs
-minimax,MiniMax-M3,short,3,142.3,138.1,4.2,310,305,1200,1600
-```
+| ID | Adapter | Notes |
+|----|---------|-------|
+| `minimax-plan` | `subscription-oauth` | `src/providers/minimax.ts` |
+| `codex-pro` | `subscription-oauth` | `src/providers/codex.ts` |
+| `openai` | `api-openai-compat` | `OPENAI_API_KEY` |
+| `anthropic` | `api-anthropic` | `ANTHROPIC_API_KEY` |
+| `minimax-api` | `api-openai-compat` | `MINIMAX_API_KEY`, base `api.minimaxi.chat` |
+| `cursor` | `cursor-sdk` | `CURSOR_API_KEY`, local runtime |
 
-### `output/markdown.ts`
+Legacy aliases: `minimax` → `minimax-plan`, `codex` → `codex-pro`.
 
-Pipe table identical to the table formatter, without ANSI codes.
+### subscription-oauth — minimax-plan
 
-## 6. History store
+Auth: `~/.mmx/config.json`. Endpoint: `POST {regionBase}/v1/text/chatcompletion_v2`.
 
-`history/store.ts`:
-- Path: `~/.llm-tps-bench/history.jsonl`
-- `appendEntry(entry)`: `fs.appendFile` to the JSONL (POSIX-atomic for small writes — safe for our ~200-byte lines)
-- `readEntries(filter)`: stream-parse lines, apply filter, return entries
-- File created with mode `0o600` (private)
-- The store does **not** trim old entries (disk usage negligible: ~660 KB/year at 9 runs/day)
+Think split: parse `` from streamed `delta.content` when usage lacks split fields.
 
-The token file write-back uses `tmp + rename` for atomicity. The history JSONL uses `fs.appendFile` (different mechanism, different file — no conflict).
+### subscription-oauth — codex-pro
 
-## 7. Error handling
+Auth: `~/.codex/auth.json`. Endpoint: `POST chatgpt.com/backend-api/codex/responses`.
 
-```typescript
-// src/errors/base.ts
-export class TpsError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly hint?: string,
-  ) {
-    super(message);
-  }
-}
+Typically no think tags; `tokenSource: 'single'`.
 
-// src/errors/auth.ts
-export class AuthMissingError extends TpsError {}   // ~/.mmx/config.json or ~/.codex/auth.json not found
-export class AuthExpiredError extends TpsError {}   // refresh failed
-export class AuthScopeError extends TpsError {}     // only raw API key present; not subscription
+### api-openai-compat
 
-// src/errors/provider.ts
-export class RateLimitError extends TpsError {}     // 429
-export class NetworkError extends TpsError {}
-export class ProviderHttpError extends TpsError {}   // non-2xx other than 429
-```
+`POST {baseUrl}/chat/completions` with `stream: true`. Usage from final chunk `completion_tokens`.
 
-`errors/handler.ts` — `formatError(err): { exitCode: number; message: string }`:
-- `AuthMissingError` / `AuthExpiredError` → exit 3, hint at `mmx auth login` / `codex login`
-- `AuthScopeError` → exit 3, hint that this tool only supports subscription auth
-- `RateLimitError` → exit 2, suggest waiting and retrying
-- All others → exit 4, print stack only with `--verbose`
+OpenAI o-series: read `usage.completion_tokens_details.reasoning_tokens` when present.
 
-## 8. Testing
+### api-anthropic
 
-`bun test` with:
+`POST /v1/messages` with `stream: true`. Deltas tagged via event type. Usage in `message_delta`.
 
-- **Fixtures** (`fixtures/`):
-  - `sse-minimax.txt` — captured real SSE response (~1500 tokens)
-  - `sse-codex.txt` — captured real SSE response
-  - `auth-mmx.json` — redacted `~/.mmx/config.json`
-  - `auth-codex.json` — redacted `~/.codex/auth.json`
+### acp
 
-- **Unit tests** (in `test/`):
-  - `runner/stream.test.ts` — parse both fixture SSEs, verify typed events
-  - `runner/aggregate.test.ts` — median/mean/stdev, error filtering, warmup exclusion
-  - `auth/mmx.test.ts`, `auth/codex.test.ts` — load + expiry detection + atomic write
-  - `providers/minimax.test.ts` — mocked `fetch` returns fixture, verify request shape + SSE parse
-  - `providers/codex.test.ts` — same
-  - `output/{table,json,csv,markdown}.test.ts` — golden output tests
-  - `history/store.test.ts` — append/read/filter
+`@agentclientprotocol/sdk` client. Spawn `command`, `session/new`, `session/prompt`. Map `thought_message_chunk` → `channel: 'think'`, `agent_message_chunk` → `channel: 'final'`.
 
-- **Manual checkpoints** (Phase 3 end, Phase 6): live test on real subscriptions to confirm the captured SSE fixtures match real responses
+### cursor-sdk
 
-## 9. Out of scope (deferred)
+`@cursor/sdk` `Agent.create` + `run.stream()`. Map `thinking` blocks → think, `text` blocks → final. Local runtime only for bench.
 
-- Local tokenizers
-- Live TUI dashboard
-- Custom user prompts / `--prompt-file`
-- Anthropic, OpenAI direct, minimax MiniMax API (raw key) — out of scope by design
-- Cursor
-- Concurrency / burst load
-- Cloud-region override flags (use config's region only in v1)
-- Web dashboard
-- Auto-update of mmx-cli / Codex CLI
+### Generic adapters (`src/providers/generic.ts`)
 
-## 10. Open items to resolve during implementation
+Config-driven NDJSON / JSON-RPC / HTTP-SSE with JSON path mappings for delta, done, error.
 
-These are *not* spec ambiguity — they are details to be confirmed by reading the actual CLI source files in Phase 3:
+### wrapper-script / plugin
 
-1. **Codex Responses API exact field shape** — confirm whether `instructions` is a separate field, or how to embed a system message in `input`.
-2. **minimax streaming `usage` event** — confirm whether `output_tokens` appears in the final SSE chunk, or if we need a separate non-streaming follow-up call (we don't want that). If `output_tokens` is missing, fall back to `total_tokens - prompt_tokens`.
-3. **minimax `region` field name in `~/.mmx/config.json`** — confirm exact casing (`region` vs `Region` vs `regionCode`).
-4. **Codex `last_refresh` format** — ISO string or epoch? Affects the "do we need to refresh" heuristic.
+Wrapper: spawn command, write prompt JSON stdin, read NDJSON `SseEvent` lines stdout.
 
-These are written down here so they show up in the implementation plan, not as gaps in the spec.
+Plugin: dynamic `import()` of user module exporting `Provider`.
+
+## 7. Config loader (`src/config/load.ts`)
+
+1. Load built-in presets
+2. Merge `~/.llm-tps-bench/config.yaml` overrides
+3. Skip providers where `available()` is false (missing env key, binary, auth file)
+4. Return `Provider[]` for registry
+
+## 8. Error handling
+
+Unchanged hierarchy: `TpsError` → `AuthMissingError`, `AuthExpiredError`, `AuthScopeError`, `RateLimitError`, `NetworkError`, `ProviderHttpError`.
+
+Subscription hints: `mmx auth login`, `codex login`. API hints: set `OPENAI_API_KEY`, etc.
+
+## 9. Testing
+
+| Area | Fixtures / approach |
+|------|---------------------|
+| Think parser | `test/metrics/think-parser.test.ts` — partial tags, multi-chunk |
+| Compute metrics | `test/metrics/compute.test.ts` — priority chain |
+| North-star table | `test/output/table.test.ts` — column layout, legend, multi-provider |
+| Suite sweep | `test/integration/suite.test.ts` — one row per max_tokens |
+| SSE streams | `fixtures/sse-minimax.txt`, `fixtures/sse-minimax-think.txt` |
+| Auth | `fixtures/auth-*.json` (redacted) |
+| API adapters | mocked `fetch` returning fixture SSE |
+
+## 10. Open items
+
+1. ACP usage reporting in `session/prompt` final response — confirm per agent
+2. Cursor SDK `RunResult` usage fields after `run.wait()`
+3. OpenCode / Codex CLI exact spawn commands for ACP and generic adapters
+4. Optional community adapter pack repo with tested `config.yaml` snippets

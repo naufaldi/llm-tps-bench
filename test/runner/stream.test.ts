@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { parseSseStream } from '../../src/runner/stream';
+import { parseSseStream, parseSseResponseStream } from '../../src/runner/stream';
 
 describe('parseSseStream', () => {
   it('parses minimax format (data: {...} lines ending with [DONE])', async () => {
@@ -31,6 +31,21 @@ describe('parseSseStream', () => {
     for await (const ev of parseSseStream(text)) events.push(ev);
     expect(events.length).toBe(1);
     expect(events[0]).toEqual({ type: 'delta', text: 'x' });
+  });
+
+  it('parseSseResponseStream reads incremental body', async () => {
+    const text = await readFile('fixtures/sse-minimax.txt', 'utf8');
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(text.slice(0, 40)));
+        controller.enqueue(new TextEncoder().encode(text.slice(40)));
+        controller.close();
+      },
+    });
+    const events: unknown[] = [];
+    for await (const ev of parseSseResponseStream(body)) events.push(ev);
+    expect(events.filter((e) => (e as { type: string }).type === 'delta').length).toBe(3);
+    expect(events.some((e) => (e as { type: string }).type === 'done')).toBe(true);
   });
 
   it('yields error event when data: line contains error field', async () => {

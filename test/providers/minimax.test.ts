@@ -2,8 +2,12 @@ import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { minimaxProvider } from '../../src/providers/minimax';
 import { readFile } from 'node:fs/promises';
 import { loadMmxAuth } from '../../src/auth/mmx';
+import { parseSseStream } from '../../src/runner/stream';
+import { computeMetrics } from '../../src/metrics/compute';
+import { createThinkParseState, feedThinkParser } from '../../src/metrics/think-parser';
 
 const FIXTURE_BODY = await readFile('fixtures/sse-minimax.txt', 'utf8');
+const THINK_FIXTURE_BODY = await readFile('fixtures/sse-minimax-think.txt', 'utf8');
 
 describe('minimaxProvider.send', () => {
   let originalFetch: typeof fetch;
@@ -28,7 +32,7 @@ describe('minimaxProvider.send', () => {
     });
     globalThis.fetch = fakeFetch as unknown as typeof fetch;
 
-    const auth = await loadMmxAuth('fixtures/auth-mmx.json');
+    const auth = { kind: 'subscription' as const, session: await loadMmxAuth('fixtures/auth-mmx.json') };
     const events: unknown[] = [];
     for await (const ev of minimaxProvider.send({ model: 'MiniMax-M3', user: 'hi', maxOutputTokens: 200 }, auth)) {
       events.push(ev);
@@ -46,10 +50,41 @@ describe('minimaxProvider.send', () => {
     });
     globalThis.fetch = fakeFetch as unknown as typeof fetch;
 
-    const auth = await loadMmxAuth('fixtures/auth-mmx-cn.json');
+    const auth = { kind: 'subscription' as const, session: await loadMmxAuth('fixtures/auth-mmx-cn.json') };
     for await (const _ of minimaxProvider.send({ model: 'MiniMax-M3', user: 'hi', maxOutputTokens: 200 }, auth)) {
       void _;
     }
     expect(capturedUrl.startsWith('https://api.minimaxi.com/')).toBe(true);
+  });
+
+  it('think fixture yields dual TPS via parseSseStream + metrics', async () => {
+    let ttftMs = 0;
+    let doneUsage: { outputTokens: number; finalTokens?: number; thinkTokens?: number } | undefined;
+    let thinkState = createThinkParseState();
+    const t0 = performance.now();
+
+    for await (const ev of parseSseStream(THINK_FIXTURE_BODY)) {
+      if (ev.type === 'delta') {
+        if (ttftMs === 0) ttftMs = performance.now() - t0;
+        thinkState = feedThinkParser(thinkState, ev.text);
+      } else if (ev.type === 'done') {
+        doneUsage = ev.usage;
+      }
+    }
+
+    const totalTimeMs = Math.max(ttftMs + 500, 600);
+    const metrics = computeMetrics({
+      ttftMs: Math.max(ttftMs, 50),
+      totalTimeMs,
+      thinkText: thinkState.thinkText,
+      finalText: thinkState.finalText,
+      channelThinkChars: 0,
+      channelFinalChars: 0,
+      ...(doneUsage !== undefined ? { doneUsage } : {}),
+    });
+
+    expect(metrics.thinkTokens).toBeGreaterThan(0);
+    expect(metrics.tpsFinal).toBeLessThan(metrics.tpsTotal);
+    expect(['think-tags', 'provider']).toContain(metrics.tokenSource);
   });
 });

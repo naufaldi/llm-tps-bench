@@ -2,21 +2,18 @@ import { describe, it, expect } from 'bun:test';
 import { renderJson } from '../../src/output/json';
 import type { BenchAggregate } from '../../src/runner/types';
 
-const baseAgg = (o: Partial<BenchAggregate>): BenchAggregate => ({
-  provider: 'minimax', model: 'MiniMax-M3', workload: 'long', runs: 3,
-  medianTps: 100, meanTps: 99, stdevTps: 2.1, medianTtftMs: 300, meanTtftMs: 305,
-  totalTokens: 1500, totalTimeMs: 15000, ...o,
-});
+const baseAgg: BenchAggregate = {
+  provider: 'minimax-plan', model: 'MiniMax-M3', workload: 'long', maxTokens: 500,
+  runs: 3, medianTpsFinal: 17.4, medianTpsTotal: 26.4, medianTtftMs: 3530,
+  medianFinalTokens: 407, medianThinkTokens: 211, medianTotalTimeMs: 26920,
+  tokenSource: 'think-tags',
+};
 
 describe('renderJson', () => {
-  it('returns valid JSON array of aggregates', () => {
-    const parsed = JSON.parse(renderJson([baseAgg({})])) as BenchAggregate[];
-    expect(Array.isArray(parsed)).toBe(true);
-    expect(parsed[0]?.provider).toBe('minimax');
-    expect(parsed[0]?.medianTps).toBe(100);
-  });
-  it('emits one object per aggregate in input order', () => {
-    const parsed = JSON.parse(renderJson([baseAgg({ workload: 'short' }), baseAgg({ workload: 'long' })])) as BenchAggregate[];
-    expect(parsed.map((a) => a.workload)).toEqual(['short', 'long']);
+  it('serializes aggregates', () => {
+    const out = renderJson([baseAgg]);
+    const parsed = JSON.parse(out) as BenchAggregate[];
+    expect(parsed[0]!.medianTpsFinal).toBe(17.4);
+    expect(parsed[0]!.maxTokens).toBe(500);
   });
 });

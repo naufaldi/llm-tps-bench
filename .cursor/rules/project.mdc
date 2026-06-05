@@ -1,0 +1,14 @@
+---
+description: llm-tps project conventions for contributors and AI agents
+alwaysApply: true
+---
+
+# llm-tps conventions
+
+- **Runtime**: Bun only. Use `bun test`, `bun run typecheck`, `bun run lint` before claiming done.
+- **Architecture**: Provider adapters in `src/providers/` yield `SseEvent` streams; runner computes metrics; output formatters serialize results.
+- **Tests**: `bun:test` with fixtures in `fixtures/`. TDD for new behavior.
+- **Diffs**: Minimal scope. Match existing naming and patterns. No unnecessary comments.
+- **Secrets**: Never commit `.env` or auth JSON. See `.env.example`.
+- **North-star output**: Default `bench` prints TPS_final, TPS_total, TTFT, FinalTok, ThinkTok, Total table.
+- **Docs**: `docs/design.md` for interfaces; `docs/METRICS.md` for formulas; `AGENTS.md` for full contributor guide.

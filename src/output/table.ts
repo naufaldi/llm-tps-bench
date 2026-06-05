@@ -1,56 +1,124 @@
 import type { BenchAggregate } from '../runner/types';
-import type { WorkloadId } from '../workloads/types';
+import { collectBenchWarnings, formatWarnings } from '../metrics/warnings';
+import type { AdapterKind } from '../config/types';
 
-const WORKLOAD_ORDER: WorkloadId[] = ['short', 'long', 'code'];
-const PROVIDER_ORDER = ['minimax', 'codex'] as const;
+const LEGEND = [
+  '',
+  'TPS_final = final answer tokens only (excludes internal reasoning)',
+  'TPS_total = all generated tokens (including internal reasoning)',
+];
 
-function pad(s: string, n: number): string {
+function padRight(s: string, n: number): string {
   return s.length >= n ? s : s + ' '.repeat(n - s.length);
 }
 
-function truncate(s: string, n: number): string {
-  return s.length <= n ? s : s.slice(0, n - 1) + '…';
+function padLeft(s: string, n: number): string {
+  return s.length >= n ? s : ' '.repeat(n - s.length) + s;
 }
 
-export function renderTable(aggregates: BenchAggregate[]): string {
+function formatSec(ms: number): string {
+  if (ms <= 0 && ms !== 0) return '-';
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function formatTps(n: number): string {
+  return n.toFixed(1);
+}
+
+export function renderTable(
+  aggregates: BenchAggregate[],
+  adapters?: Map<string, AdapterKind>,
+): string {
   const sorted = [...aggregates].sort((a, b) => {
-    const pa = PROVIDER_ORDER.indexOf(a.provider);
-    const pb = PROVIDER_ORDER.indexOf(b.provider);
-    if (pa !== pb) return pa - pb;
-    return WORKLOAD_ORDER.indexOf(a.workload) - WORKLOAD_ORDER.indexOf(b.workload);
+    if (a.provider !== b.provider) return a.provider.localeCompare(b.provider);
+    if (a.model !== b.model) return a.model.localeCompare(b.model);
+    return a.maxTokens - b.maxTokens;
   });
 
-  const lines: string[] = ['LLM TPS Benchmark', ''];
-  const headerCols = ['Provider', 'Model', 'Workload', 'Median TPS', 'Mean (σ)', 'TTFT (ms)', 'Total t (s)', 'Status'];
-  const widths = [9, 14, 9, 11, 14, 10, 12, 8];
-  const sep = '+' + widths.map((w) => '-'.repeat(w + 2)).join('+') + '+';
+  const multiProvider = new Set(sorted.map((a) => a.provider)).size > 1;
+  const lines: string[] = [];
+
+  type Col = { key: string; width: number; align: 'left' | 'right' };
+  const cols: Col[] = multiProvider
+    ? [
+        { key: 'Provider', width: 14, align: 'left' },
+        { key: 'Model', width: 14, align: 'left' },
+        { key: 'max', width: 5, align: 'right' },
+        { key: 'TPS_final', width: 9, align: 'right' },
+        { key: 'TPS_total', width: 9, align: 'right' },
+        { key: 'TTFT', width: 7, align: 'right' },
+        { key: 'FinalTok', width: 8, align: 'right' },
+        { key: 'ThinkTok', width: 8, align: 'right' },
+        { key: 'Total', width: 8, align: 'right' },
+      ]
+    : [
+        { key: 'Model', width: 14, align: 'left' },
+        { key: 'max', width: 5, align: 'right' },
+        { key: 'TPS_final', width: 9, align: 'right' },
+        { key: 'TPS_total', width: 9, align: 'right' },
+        { key: 'TTFT', width: 7, align: 'right' },
+        { key: 'FinalTok', width: 8, align: 'right' },
+        { key: 'ThinkTok', width: 8, align: 'right' },
+        { key: 'Total', width: 8, align: 'right' },
+      ];
+
+  const sep = '═'.repeat(cols.reduce((a, c) => a + c.width + 2, 1));
+
+  const formatCell = (text: string, col: Col): string =>
+    col.align === 'right' ? padLeft(text, col.width) : padRight(text, col.width);
 
   lines.push(sep);
-  lines.push('| ' + headerCols.map((c, i) => pad(c, widths[i]!)).join(' | ') + ' |');
+  lines.push(cols.map((c) => formatCell(c.key, c)).join('  '));
   lines.push(sep);
 
   for (const a of sorted) {
-    const status = a.error ? 'ERR' : 'OK';
-    const cells = [
-      pad(truncate(a.provider, widths[0]!), widths[0]!),
-      pad(truncate(a.model, widths[1]!), widths[1]!),
-      pad(truncate(a.workload, widths[2]!), widths[2]!),
-      pad(a.error ? '-' : a.medianTps.toFixed(1), widths[3]!),
-      pad(a.error ? '-' : `${a.meanTps.toFixed(1)} (${a.stdevTps.toFixed(1)})`, widths[4]!),
-      pad(a.error ? '-' : a.medianTtftMs.toFixed(0), widths[5]!),
-      pad(a.error ? '-' : (a.totalTimeMs / 1000).toFixed(1), widths[6]!),
-      pad(status, widths[7]!),
-    ];
-    lines.push('| ' + cells.join(' | ') + ' |');
-  }
-  lines.push(sep);
+    if (a.error) {
+      const errCells = multiProvider
+        ? [a.provider, a.model, String(a.maxTokens), 'ERR', '-', '-', '-', '-']
+        : [a.model, String(a.maxTokens), 'ERR', '-', '-', '-', '-'];
+      lines.push(errCells.map((text, i) => formatCell(text, cols[i]!)).join('  '));
+      continue;
+    }
 
-  if (sorted.some((a) => a.error)) {
-    lines.push('');
-    lines.push('Errors:');
-    for (const a of sorted.filter((a) => a.error)) {
-      lines.push(`  - ${a.provider}/${a.model}/${a.workload}: ${a.error}`);
+    const values = multiProvider
+      ? [
+          a.provider,
+          a.model,
+          String(a.maxTokens),
+          formatTps(a.medianTpsFinal),
+          formatTps(a.medianTpsTotal),
+          formatSec(a.medianTtftMs),
+          String(a.medianFinalTokens),
+          String(a.medianThinkTokens),
+          formatSec(a.medianTotalTimeMs),
+        ]
+      : [
+          a.model,
+          String(a.maxTokens),
+          formatTps(a.medianTpsFinal),
+          formatTps(a.medianTpsTotal),
+          formatSec(a.medianTtftMs),
+          String(a.medianFinalTokens),
+          String(a.medianThinkTokens),
+          formatSec(a.medianTotalTimeMs),
+        ];
+    lines.push(values.map((text, i) => formatCell(text, cols[i]!)).join('  '));
+  }
+
+  lines.push(sep);
+  lines.push(...LEGEND);
+
+  if (adapters) {
+    lines.push(...formatWarnings(collectBenchWarnings(sorted, adapters)));
+  }
+
+  const errors = sorted.filter((a) => a.error);
+  if (errors.length > 0) {
+    lines.push('', 'Errors:');
+    for (const a of errors) {
+      lines.push(`  - ${a.provider}/${a.model}/max=${a.maxTokens}: ${a.error}`);
     }
   }
+
   return lines.join('\n');
 }

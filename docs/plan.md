@@ -1,238 +1,259 @@
 # llm-tps — Roadmap & Goals
 
-> Active benchmark CLI that measures real-world streaming TPS, TTFT, and total time for the LLM **subscriptions you actually pay for** (minimax Token Plan + ChatGPT Plus/Pro Codex), so you can compare them side-by-side under identical workloads.
+> Benchmark CLI that measures **TPS_final**, **TPS_total**, **TTFT**, **FinalTok**, **ThinkTok**, and **Total time** for any LLM API, subscription, or coding agent you configure — with honest thinking-token accounting for models like MiniMax-M3.
 
 ## Goal
 
 A single binary, `llm-tps`, that answers:
 
-> "On my subscriptions, which provider is faster for what kind of work?"
+> "Across my APIs, subscriptions, and coding agents — which is fastest, and how much output is thinking vs final answer?"
 
-— measured against your actual subscription tier, not raw API access. Same prompt, same workload, same run count; one comparison table.
+Default `llm-tps bench` prints the **north-star table** (model × `max_tokens` sweep). No extra flags required.
 
 ## Non-goals (v1)
 
-- **No Cursor** — no public API, reverse-engineering risks account ban
-- **No raw API keys** — Anthropic, OpenAI direct, minimax MiniMax API are out of scope. We measure *subscription* experience, not API tier
 - **No concurrent / burst load** — sequential single-user tool
-- **No custom user prompts** — 3 baked-in workloads only (apples-to-apples)
-- **No local tokenizers** — trust the provider's `usage.output_tokens`
-- **No live TUI dashboard** — terminal table is enough for 9 runs
+- **No custom user prompts** — 3 baked-in workload presets (`short`, `long`, `code`); default is `long`
+- **No live TUI dashboard** — terminal table is enough
+- **No local tokenizer** — prefer provider `usage` fields; char-estimate (`chars/4`) only as fallback for think/final split
 
-## Targets
+## Default output — north-star table
 
-| Provider  | Auth source              | Endpoint                                                | Subscription tier         |
-|-----------|--------------------------|---------------------------------------------------------|---------------------------|
-| minimax   | `~/.mmx/config.json`     | `POST {regionBase}/v1/text/chatcompletion_v2`           | minimax Token Plan        |
-| Codex     | `~/.codex/auth.json`     | `POST https://chatgpt.com/backend-api/codex/responses`  | ChatGPT Plus/Pro/Business |
+`llm-tps bench` with no flags:
 
-`regionBase` is `api.minimax.io` (global) or `api.minimaxi.com` (CN), read from `~/.mmx/config.json#region`.
+```bash
+llm-tps bench
+# → all available providers
+# → default max_tokens sweep: 200, 500, 1000
+# → default workload: long
+# → 1 warmup + 3 measured runs per (provider × max)
+# → median of measured runs per row
+```
 
-## Workloads (v1)
+### Table columns
 
-| ID     | Approx input | Approx output | Description                                     |
-|--------|--------------|---------------|-------------------------------------------------|
-| short  | ~50          | ~200          | Quick factual answer ("explain mutex in 3 sentences") |
-| long   | ~200         | ~1500         | Detailed explainer (CPU fetch-decode-execute)   |
-| code   | ~300         | ~800          | "Write a Go LRU cache with tests"               |
+`Provider | Model | max | TPS_final | TPS_total | TTFT | FinalTok | ThinkTok | Total`
 
-These three cover short, long, and code-shaped outputs, identical across providers.
+When a single provider is benched, the `Provider` column is omitted for a cleaner table. With multiple providers, `Provider` is prepended.
+
+Example (single provider):
+
+```
+Model        max   TPS_final  TPS_total  TTFT    FinalTok  ThinkTok  Total
+MiniMax-M3   200      10.9      33.3    3.38s       85       175   11.18s
+MiniMax-M3   500      17.4      26.4    3.53s      407       211   26.92s
+MiniMax-M3  1000      24.0      26.0    2.70s     1190        99   52.29s
+
+TPS_final = final answer tokens only (excludes `` reasoning)
+TPS_total = all generated tokens (including internal reasoning)
+```
+
+Footer legend is **always** printed after the table.
 
 ## Metrics
 
-- `ttftMs` — ms from request start to first SSE `delta` event
-- `tps` — `output_tokens / ((totalTimeMs - ttftMs) / 1000)` (streaming-only rate)
-- `totalTimeMs` — wall clock from request start to stream end
+Standard **TPS** = output tokens ÷ generation seconds, where generation time is **after the first output token** (TTFT excluded). Input/prompt tokens are never counted. See [docs/METRICS.md](METRICS.md).
 
-`output_tokens` comes from the provider's `usage` field in the final SSE event — that is the source of truth; we do not tokenize locally.
+| Metric | Formula | Notes |
+|--------|---------|-------|
+| **TTFT** | Request start → first `delta` | Prompt/prefill phase; **not** in TPS denominator |
+| **FinalTok** | Final-answer output token count | Excludes thinking |
+| **ThinkTok** | Reasoning output token count | `` / `redacted_thinking`, ACP thought, `reasoning_tokens` |
+| **TPS_final** | `FinalTok / (Total - TTFT)` | User-visible answer throughput |
+| **TPS_total** | `(FinalTok + ThinkTok) / (Total - TTFT)` | All output throughput incl. reasoning |
+| **Total** | Wall clock request → stream end | Display as seconds |
+
+### Token counting priority
+
+1. Provider `usage.finalTokens` + `usage.thinkTokens` when reported
+2. Adapter-tagged delta channels (`think` vs `final`)
+3. Parse `` / `` from streamed text; estimate tokens via `chars/4`
+4. Fallback: `ThinkTok = 0`, `FinalTok = outputTokens`, `TPS_final = TPS_total`
+
+`tokenSource` recorded in history: `provider` | `channel` | `think-tags` | `estimated` | `single`
+
+## Targets — adapter tiers
+
+Providers are config-driven. Built-in presets (no config file required):
+
+### Tier 1 — Built-in adapters
+
+| Preset ID | Adapter | Auth |
+|-----------|---------|------|
+| `openai` | `api-openai-compat` | `OPENAI_API_KEY` |
+| `anthropic` | `api-anthropic` | `ANTHROPIC_API_KEY` |
+| `minimax-api` | `api-openai-compat` | `MINIMAX_API_KEY` |
+| `minimax-plan` | `subscription-oauth` | `~/.mmx/config.json` |
+| `codex-pro` | `subscription-oauth` | `~/.codex/auth.json` |
+| `cursor` | `cursor-sdk` | `CURSOR_API_KEY` |
+
+ACP-compatible agents use the `acp` adapter via `~/.llm-tps-bench/config.yaml`.
+
+### Tier 2 — Generic configurable adapters
+
+`stdio-ndjson`, `json-rpc-stdio`, `http-sse` — Claude `stream-json`, Codex `app-server`, OpenCode `serve`, etc.
+
+### Tier 3 — Escape hatches
+
+`wrapper-script` (stdin prompt JSON → stdout NDJSON `SseEvent` lines), `plugin` (user `.ts` module).
+
+Config file: `~/.llm-tps-bench/config.yaml` merges with built-in presets.
+
+## Workloads
+
+Workload selects the **prompt text only**. The `max` column comes from `--max-tokens`, not the workload.
+
+| ID | Description | Default |
+|----|-------------|---------|
+| `short` | Quick factual answer | |
+| `long` | Deep explainer (CPU fetch-decode-execute) | **yes** |
+| `code` | "Write a Go LRU cache with tests" | |
 
 ## Headline display
 
-For each (provider × workload) the runner does **1 warmup + N measured** calls (default N=3 → 4 total calls). Headline TPS is the **median** of the N measured runs; mean and stdev are shown dim underneath. Discarding run 1 prevents cold-cache latency from biasing the number — matches LLMPerf convention.
-
-Use `--no-warmup` to disable the warmup call (not recommended).
+For each (provider × model × max_tokens): **1 warmup + N measured** runs (default N=3). Each row shows the **median** of measured runs. Use `--verbose` for per-run detail. Use `--no-warmup` to skip warmup (not recommended).
 
 ## CLI surface
 
 ```bash
-# default: all providers × all workloads × 3 measured runs (plus 1 warmup)
+# Default — north-star table
 llm-tps bench
 
-# specific provider / workload
-llm-tps bench --provider codex --workload long
-llm-tps bench --provider minimax --workload short,code --runs 5
-
-# output format
+# Overrides
+llm-tps bench --provider minimax-plan,openai
+llm-tps bench --model MiniMax-M3 --max-tokens 200,500,1000
+llm-tps bench --workload code --runs 5
+llm-tps bench --adapter subscription-oauth
 llm-tps bench --output json
-llm-tps bench --output csv --out results.csv
-llm-tps bench --output markdown
 
-# persistent history
-llm-tps history                 # last 20 runs
-llm-tps history --last 50
-llm-tps history --provider codex --since 7d
-llm-tps history --trend         # per-day medians
+# Provider management
+llm-tps providers
+llm-tps providers doctor
+
+# History
+llm-tps history
+llm-tps history --provider minimax-plan --since 7d
+llm-tps history --trend
 ```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--provider <ids>` | all available | Subset of configured providers |
+| `--model <name>` | provider default | Override model |
+| `--max-tokens <list>` | `200,500,1000` | Token limit sweep (table rows) |
+| `--workload <id>` | `long` | Prompt preset |
+| `--runs <N>` | `3` | Measured runs (+ 1 warmup) |
+| `--adapter <kind>` | all | Filter by adapter type |
+| `--no-warmup` | warmup on | Skip warmup call |
+| `--output <fmt>` | `table` | `table`, `json`, `csv`, `markdown` |
+| `--verbose` | off | Per-run details |
 
 ## Output schemas
 
 ### Table (default)
-Per provider × workload: model, **median TPS (bold)**, mean TPS + stdev, median TTFT, total time, run count.
+
+North-star layout per provider × model × max_tokens. See [Default output](#default-output--north-star-table).
 
 ### JSON / CSV / Markdown
-Flat records (one per provider × workload aggregate), with the same fields as the table.
+
+Flat records per aggregate row with: `provider`, `model`, `maxTokens`, `workload`, `medianTpsFinal`, `medianTpsTotal`, `medianTtftMs`, `medianFinalTokens`, `medianThinkTokens`, `medianTotalTimeMs`, `runs`, `tokenSource`.
 
 ## History
 
-Append-only JSONL at `~/.llm-tps-bench/history.jsonl`. One line per measured run. Schema:
+Append-only JSONL at `~/.llm-tps-bench/history.jsonl`:
 
 ```json
 {
   "ts": "2026-06-03T12:00:00.000Z",
-  "provider": "codex",
-  "model": "gpt-5-codex",
+  "provider": "minimax-plan",
+  "adapter": "subscription-oauth",
+  "model": "MiniMax-M3",
   "workload": "long",
+  "maxTokens": 500,
   "run": 2,
   "warmup": false,
-  "ttftMs": 420,
-  "tps": 92.4,
-  "totalTokens": 1200,
-  "totalTimeMs": 13400,
-  "region": null
+  "ttftMs": 3530,
+  "tpsFinal": 17.4,
+  "tpsTotal": 26.4,
+  "finalTokens": 407,
+  "thinkTokens": 211,
+  "totalTimeMs": 26920,
+  "tokenSource": "think-tags"
 }
 ```
 
-Atomic writes (`fs.appendFile` for new lines, `tmp + rename` for token file updates). File created with mode `0o600`.
+File created with mode `0o600`.
 
 ## Stack
 
 - **Language**: TypeScript (strict)
 - **Runtime**: Bun
 - **Lint**: ESLint + typescript-eslint
-- **Tests**: `bun test` with captured SSE fixtures + redacted auth fixtures
-- **CLI parsing**: native `Bun.argv` parsing or `commander` (decision during Phase 1)
-- **Terminal output**: native console (ANSI colors for highlights; no extra deps unless needed)
+- **Tests**: `bun test` with SSE fixtures + redacted auth fixtures
+- **Runtime deps**: `@agentclientprotocol/sdk` (ACP), `@cursor/sdk` (Cursor) — optional, loaded only when those adapters are used
+- **CLI parsing**: native `Bun.argv` via `cli/args.ts`
+- **Terminal output**: native console (ANSI for highlights)
 
 ## Project layout
 
 ```
 llm-tps-bench/
 ├── docs/
-│   ├── plan.md            # this file
-│   └── design.md          # interfaces, data structures, mechanics
-├── legacy/
-│   └── bench.py           # original Python prototype, kept briefly for reference
-├── package.json
-├── tsconfig.json
-├── eslint.config.js
-├── bun.lock
-├── README.md
+│   ├── plan.md
+│   └── design.md
+├── legacy/bench.py
 ├── src/
 │   ├── main.ts
 │   ├── cli/
 │   │   ├── args.ts
 │   │   └── commands/
 │   │       ├── bench.ts
-│   │       └── history.ts
+│   │       ├── history.ts
+│   │       └── providers.ts
+│   ├── config/
+│   │   ├── presets.ts
+│   │   ├── load.ts
+│   │   └── types.ts
 │   ├── providers/
 │   │   ├── types.ts
-│   │   ├── minimax.ts
+│   │   ├── minimax.ts          # subscription-oauth
 │   │   ├── codex.ts
+│   │   ├── openai-compat.ts    # api-openai-compat
+│   │   ├── anthropic.ts
+│   │   ├── acp.ts
+│   │   ├── cursor-sdk.ts
+│   │   ├── generic.ts          # stdio-ndjson, json-rpc, http-sse
 │   │   └── registry.ts
 │   ├── auth/
-│   │   ├── types.ts
-│   │   ├── mmx.ts
-│   │   ├── codex.ts
-│   │   └── refresh.ts
+│   ├── metrics/
+│   │   ├── think-parser.ts
+│   │   └── compute.ts
 │   ├── workloads/
-│   │   ├── types.ts
-│   │   ├── short.ts
-│   │   ├── long.ts
-│   │   ├── code.ts
-│   │   └── index.ts
 │   ├── runner/
-│   │   ├── types.ts
-│   │   ├── stream.ts
-│   │   ├── run.ts
-│   │   └── aggregate.ts
 │   ├── output/
-│   │   ├── table.ts
-│   │   ├── json.ts
-│   │   ├── csv.ts
-│   │   └── markdown.ts
 │   ├── history/
-│   │   ├── types.ts
-│   │   └── store.ts
-│   ├── errors/
-│   │   ├── base.ts
-│   │   ├── auth.ts
-│   │   ├── provider.ts
-│   │   └── handler.ts
-│   └── utils/
-│       ├── fs.ts
-│       ├── time.ts
-│       └── log.ts
+│   └── errors/
 ├── test/...
 └── fixtures/...
 ```
 
 ## Phased roadmap
 
-Each phase ends in a runnable, demonstrable state. Total **~12–18 hours**.
+| Phase | Focus | Status |
+|-------|-------|--------|
+| **0** Scaffold | bun init, ESLint, strict TS, skeleton CLI | Done |
+| **1** Core runner | SSE parser, workloads, aggregate, warmup | Done |
+| **1b** Dual TPS metrics | think-parser, north-star table, max_tokens sweep | **Current** |
+| **2** Auth loaders | mmx/codex OAuth, refresh, atomic write | Done |
+| **3** Subscription adapters | minimax-plan, codex-pro | Done |
+| **4** API adapters | openai-compat, anthropic | In progress |
+| **5** Adapter framework | config.yaml, ACP, Cursor SDK, generic, wrapper/plugin | Planned |
+| **6** CLI + history | providers doctor, extended JSONL, README | Planned |
 
-### Phase 0 — Scaffold (≈1–2 h)
-- `bench.py` → `legacy/`
-- `bun init`, set `bin: llm-tps`
-- ESLint + strict TS
-- Skeleton `main.ts` prints version, exits 0
-- Verify: `bun run dev`, `bun run lint`, `bun run typecheck`, `bun test` all green
-- **Done when:** scripts succeed
-
-### Phase 1 — Core runner & SSE parser (TDD, ≈3–4 h)
-- Test-first: SSE parser against `fixtures/sse-minimax.txt`
-- SSE parser: `data:`, `event:`, blank-line, multi-line, `[DONE]`
-- `Workload` interface + `short`, `long`, `code` presets
-- `run.ts` does 1 warmup + N measured; `aggregate.ts` returns median/mean/stdev
-- `output/table.ts` prints `BenchAggregate[]`
-- **Done when:** `llm-tps bench --workload short --runs 3` works end-to-end with a mock `send`
-
-### Phase 2 — Auth loaders (TDD, ≈2–3 h)
-- Test with redacted `fixtures/auth-{mmx,codex}.json`
-- `auth/mmx.ts`: read `~/.mmx/config.json`, support `oauth` + `apikey` types, refresh if expired
-- `auth/codex.ts`: read `~/.codex/auth.json`, refresh if expired
-- `auth/refresh.ts`: token-expiry check (60s grace), atomic write-back
-- `errors/auth.ts`: typed `AuthExpiredError` with `mmx auth login` / `codex login` hint
-- **Done when:** fixtures load and yield a valid `AuthSession`
-
-### Phase 3 — Provider adapters (TDD, ≈3–4 h)
-- `providers/types.ts`: `Provider` interface
-- `providers/minimax.ts`: chatcompletion_v2, port Workload → messages
-- `providers/codex.ts`: Codex Responses API, with all required headers
-- Capture TTFT on first `delta`; final `usage.output_tokens` is source of truth
-- Mocked `fetch` in unit tests returns fixture SSE
-- `providers/registry.ts` exports `[minimax, codex]` with default models
-- **Done when:** unit tests pass; manual live test on your real subs shows plausible numbers
-
-### Phase 4 — CLI surface (≈2 h)
-- `cli/commands/bench.ts` + `cli/commands/history.ts`
-- `output/{json,csv,markdown}.ts` serializers
-- Help text explicit about "1 warmup + 3 measured"
-- **Done when:** every documented flag works; all four output formats succeed
-
-### Phase 5 — Persistent history (≈1–2 h)
-- JSONL appender to `~/.llm-tps-bench/history.jsonl`
-- `llm-tps history` reads; `--trend` shows per-day medians
-- **Done when:** `bench` runs show up in `history`
-
-### Phase 6 — End-to-end validation (≈1 h)
-- Live runs on real Codex + minimax subscriptions
-- Capture one real SSE stream from each → freeze into `fixtures/sse-*.txt`
-- README documents quirks (`ChatGPT-Account-Id` header, region auto-detect, warmup behavior)
-- Delete `legacy/bench.py`
-- **Done when:** tool is shippable, README explains usage, `legacy/` is gone
+**Priority:** Phase 1b (north-star metrics) before expanding adapters.
 
 ## How to use this document
 
-- `plan.md` (this file) — the **what** and **why** (roadmap, goals, non-goals, stack)
-- `design.md` — the **how** (interfaces, data structures, mechanics, errors, tests)
-- After spec approval, the `writing-plans` skill will produce a step-by-step implementation plan
+- `plan.md` (this file) — the **what** and **why**
+- `design.md` — the **how** (interfaces, mechanics, errors, tests)
+- `docs/plans/` — step-by-step implementation plans per phase

@@ -2,18 +2,18 @@ import { describe, it, expect } from 'bun:test';
 import { renderMarkdown } from '../../src/output/markdown';
 import type { BenchAggregate } from '../../src/runner/types';
 
-const baseAgg = (o: Partial<BenchAggregate>): BenchAggregate => ({
-  provider: 'minimax', model: 'MiniMax-M3', workload: 'long', runs: 3,
-  medianTps: 100, meanTps: 99, stdevTps: 2.1, medianTtftMs: 300, meanTtftMs: 305,
-  totalTokens: 1500, totalTimeMs: 15000, ...o,
-});
+const baseAgg: BenchAggregate = {
+  provider: 'minimax-plan', model: 'MiniMax-M3', workload: 'long', maxTokens: 500,
+  runs: 3, medianTpsFinal: 17.4, medianTpsTotal: 26.4, medianTtftMs: 3530,
+  medianFinalTokens: 407, medianThinkTokens: 211, medianTotalTimeMs: 26920,
+  tokenSource: 'think-tags',
+};
 
 describe('renderMarkdown', () => {
-  it('emits header + separator + one row per aggregate', () => {
-    const out = renderMarkdown([baseAgg({})]);
-    const lines = out.split('\n');
-    expect(lines[0]).toContain('| Provider |');
-    expect(lines[1]).toContain('---');
-    expect(lines[2]).toContain('| minimax | MiniMax-M3 | long |');
+  it('renders pipe table with legend', () => {
+    const out = renderMarkdown([baseAgg]);
+    expect(out).toContain('| Model |');
+    expect(out).toContain('TPS_final');
+    expect(out).toContain('MiniMax-M3');
   });
 });

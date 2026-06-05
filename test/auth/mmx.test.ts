@@ -16,6 +16,11 @@ describe('loadMmxAuth', () => {
     expect(session.expiresAt).toBeUndefined();
     expect(isAuthExpired(session)).toBe(false);
   });
+  it('parses top-level api_key (mmx CLI format)', async () => {
+    const session = await loadMmxAuth('fixtures/auth-mmx-top-level-key.json');
+    expect(session.accessToken).toBe('REDACTED_TOP_LEVEL_KEY');
+    expect(session.region).toBe('global');
+  });
   it('throws AuthMissingError on missing file', async () => {
     await expect(loadMmxAuth('fixtures/does-not-exist.json')).rejects.toThrow(/not found/);
   });

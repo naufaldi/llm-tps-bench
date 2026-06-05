@@ -3,11 +3,12 @@ import type { WorkloadId } from '../workloads/types';
 import { getWorkload } from '../workloads';
 import { runOne } from './run';
 import { aggregate } from './aggregate';
-import type { BenchAggregate, BenchResult } from './types';
+import type { BenchAggregate } from './types';
 
 export interface SuiteProvider {
   provider: Provider;
-  workloads: WorkloadId[];
+  workload: WorkloadId;
+  maxTokensList: number[];
 }
 
 export interface SuiteOptions {
@@ -18,17 +19,29 @@ export interface SuiteOptions {
 export async function runSuite(providers: SuiteProvider[], options: SuiteOptions): Promise<BenchAggregate[]> {
   const out: BenchAggregate[] = [];
   for (const sp of providers) {
-    for (const workloadId of sp.workloads) {
-      const workload = getWorkload(workloadId);
-      let results: BenchResult[];
+    const workload = getWorkload(sp.workload);
+    for (const maxTokens of sp.maxTokensList) {
+      let results;
       try {
-        results = await runOne(sp.provider, workload, sp.provider.defaultModel, options);
+        results = await runOne(sp.provider, workload, sp.provider.defaultModel, {
+          ...options,
+          maxTokens,
+        });
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         out.push({
-          provider: sp.provider.id, model: sp.provider.defaultModel, workload: workloadId,
-          runs: 0, medianTps: 0, meanTps: 0, stdevTps: 0,
-          medianTtftMs: 0, meanTtftMs: 0, totalTokens: 0, totalTimeMs: 0,
+          provider: sp.provider.id,
+          model: sp.provider.defaultModel,
+          workload: sp.workload,
+          maxTokens,
+          runs: 0,
+          medianTpsFinal: 0,
+          medianTpsTotal: 0,
+          medianTtftMs: 0,
+          medianFinalTokens: 0,
+          medianThinkTokens: 0,
+          medianTotalTimeMs: 0,
+          tokenSource: 'single',
           error: message,
         });
         continue;

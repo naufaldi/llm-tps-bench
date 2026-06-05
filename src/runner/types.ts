@@ -1,29 +1,35 @@
+import type { ProviderId, TokenSource } from '../config/types';
 import type { WorkloadId } from '../workloads/types';
 
 export interface BenchResult {
-  provider: 'minimax' | 'codex';
+  provider: ProviderId;
   model: string;
   workload: WorkloadId;
+  maxTokens: number;
   run: number;
   warmup: boolean;
   ttftMs: number;
-  tps: number;
-  totalTokens: number;
+  tpsFinal: number;
+  tpsTotal: number;
+  finalTokens: number;
+  thinkTokens: number;
   totalTimeMs: number;
+  tokenSource: TokenSource;
   error?: string;
 }
 
 export interface BenchAggregate {
-  provider: 'minimax' | 'codex';
+  provider: ProviderId;
   model: string;
   workload: WorkloadId;
+  maxTokens: number;
   runs: number;
-  medianTps: number;
-  meanTps: number;
-  stdevTps: number;
+  medianTpsFinal: number;
+  medianTpsTotal: number;
   medianTtftMs: number;
-  meanTtftMs: number;
-  totalTokens: number;
-  totalTimeMs: number;
+  medianFinalTokens: number;
+  medianThinkTokens: number;
+  medianTotalTimeMs: number;
+  tokenSource: TokenSource;
   error?: string;
 }

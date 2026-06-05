@@ -1,22 +1,25 @@
 import type { BenchAggregate } from '../runner/types';
 
-const COLUMNS = [
-  'provider', 'model', 'workload', 'runs',
-  'medianTps', 'meanTps', 'stdevTps',
-  'medianTtftMs', 'meanTtftMs',
-  'totalTokens', 'totalTimeMs',
-] as const;
+const HEADERS = [
+  'provider', 'model', 'maxTokens', 'workload',
+  'medianTpsFinal', 'medianTpsTotal', 'medianTtftMs',
+  'medianFinalTokens', 'medianThinkTokens', 'medianTotalTimeMs',
+  'runs', 'tokenSource',
+];
 
-function escape(v: string | number): string {
-  const s = String(v);
-  if (/[,"\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+function esc(s: string): string {
+  return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function renderCsv(aggregates: BenchAggregate[]): string {
-  const header = COLUMNS.join(',');
-  const rows = aggregates.map((a) =>
-    COLUMNS.map((col) => escape(a[col as keyof BenchAggregate] as string | number)).join(','),
-  );
-  return [header, ...rows].join('\n');
+  const lines = [HEADERS.join(',')];
+  for (const a of aggregates) {
+    lines.push([
+      a.provider, a.model, a.maxTokens, a.workload,
+      a.medianTpsFinal, a.medianTpsTotal, a.medianTtftMs,
+      a.medianFinalTokens, a.medianThinkTokens, a.medianTotalTimeMs,
+      a.runs, a.tokenSource,
+    ].map((v) => esc(String(v))).join(','));
+  }
+  return lines.join('\n') + '\n';
 }

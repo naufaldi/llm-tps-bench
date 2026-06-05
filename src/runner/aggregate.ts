@@ -1,4 +1,5 @@
 import type { BenchResult, BenchAggregate } from './types';
+import type { TokenSource } from '../config/types';
 
 export function median(xs: number[]): number {
   if (xs.length === 0) return 0;
@@ -19,27 +20,50 @@ export function stdev(xs: number[]): number {
   return Math.sqrt(variance);
 }
 
+function dominantTokenSource(sources: TokenSource[]): TokenSource {
+  const counts = new Map<TokenSource, number>();
+  for (const s of sources) counts.set(s, (counts.get(s) ?? 0) + 1);
+  let best: TokenSource = 'single';
+  let max = 0;
+  for (const [s, n] of counts) {
+    if (n > max) { max = n; best = s; }
+  }
+  return best;
+}
+
 export function aggregate(results: BenchResult[]): BenchAggregate {
   const valid = results.filter((r) => !r.warmup && !r.error);
   const any = results[0];
   if (!any) throw new Error('aggregate: empty results array');
   if (valid.length === 0) {
     return {
-      provider: any.provider, model: any.model, workload: any.workload,
-      runs: 0, medianTps: 0, meanTps: 0, stdevTps: 0,
-      medianTtftMs: 0, meanTtftMs: 0, totalTokens: 0, totalTimeMs: 0,
+      provider: any.provider,
+      model: any.model,
+      workload: any.workload,
+      maxTokens: any.maxTokens,
+      runs: 0,
+      medianTpsFinal: 0,
+      medianTpsTotal: 0,
+      medianTtftMs: 0,
+      medianFinalTokens: 0,
+      medianThinkTokens: 0,
+      medianTotalTimeMs: 0,
+      tokenSource: any.tokenSource,
       error: 'all runs failed',
     };
   }
   return {
-    provider: any.provider, model: any.model, workload: any.workload,
+    provider: any.provider,
+    model: any.model,
+    workload: any.workload,
+    maxTokens: any.maxTokens,
     runs: valid.length,
-    medianTps: median(valid.map((r) => r.tps)),
-    meanTps: mean(valid.map((r) => r.tps)),
-    stdevTps: stdev(valid.map((r) => r.tps)),
+    medianTpsFinal: median(valid.map((r) => r.tpsFinal)),
+    medianTpsTotal: median(valid.map((r) => r.tpsTotal)),
     medianTtftMs: median(valid.map((r) => r.ttftMs)),
-    meanTtftMs: mean(valid.map((r) => r.ttftMs)),
-    totalTokens: Math.round(mean(valid.map((r) => r.totalTokens))),
-    totalTimeMs: Math.round(mean(valid.map((r) => r.totalTimeMs))),
+    medianFinalTokens: Math.round(median(valid.map((r) => r.finalTokens))),
+    medianThinkTokens: Math.round(median(valid.map((r) => r.thinkTokens))),
+    medianTotalTimeMs: Math.round(median(valid.map((r) => r.totalTimeMs))),
+    tokenSource: dominantTokenSource(valid.map((r) => r.tokenSource)),
   };
 }

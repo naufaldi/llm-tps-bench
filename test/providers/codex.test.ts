@@ -27,7 +27,7 @@ describe('codexProvider.send', () => {
     });
     globalThis.fetch = fakeFetch as unknown as typeof fetch;
 
-    const auth = await loadCodexAuth('fixtures/auth-codex.json');
+    const auth = { kind: 'subscription' as const, session: await loadCodexAuth('fixtures/auth-codex.json') };
     const events: unknown[] = [];
     for await (const ev of codexProvider.send({ model: 'gpt-5-codex', user: 'hi', maxOutputTokens: 200 }, auth)) {
       events.push(ev);
@@ -45,7 +45,7 @@ describe('codexProvider.send', () => {
     });
     globalThis.fetch = fakeFetch as unknown as typeof fetch;
 
-    const auth = await loadCodexAuth('fixtures/auth-codex.json');
+    const auth = { kind: 'subscription' as const, session: await loadCodexAuth('fixtures/auth-codex.json') };
     for await (const _ of codexProvider.send(
       { model: 'gpt-5-codex', system: 'You are X.', user: 'hi', maxOutputTokens: 200 },
       auth,
